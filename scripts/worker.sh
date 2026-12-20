@@ -450,10 +450,10 @@ oc_run() {
   set +e
   if [[ "$mode" == append ]]; then
     OPENCODE_API_KEY="$OC_KEY" \
-      opencode run --model "$OC_MODEL" "$(cat "$prompt")" >> "$log" 2>&1
+      timeout 1200 opencode run --model "$OC_MODEL" "$(cat "$prompt")" >> "$log" 2>&1
   else
     OPENCODE_API_KEY="$OC_KEY" \
-      opencode run --model "$OC_MODEL" "$(cat "$prompt")" > "$log" 2>&1
+      timeout 1200 opencode run --model "$OC_MODEL" "$(cat "$prompt")" > "$log" 2>&1
   fi
   status=$?
   set -e
@@ -471,10 +471,10 @@ oc_run() {
     set +e
     if [[ "$mode" == append ]]; then
       OPENCODE_API_KEY="$OC_KEY" \
-        opencode run --model "$OC_MODEL" "$(cat "$prompt")" >> "$log" 2>&1
+        timeout 1200 opencode run --model "$OC_MODEL" "$(cat "$prompt")" >> "$log" 2>&1
     else
       OPENCODE_API_KEY="$OC_KEY" \
-        opencode run --model "$OC_MODEL" "$(cat "$prompt")" > "$log" 2>&1
+        timeout 1200 opencode run --model "$OC_MODEL" "$(cat "$prompt")" > "$log" 2>&1
     fi
     status=$?
     set -e
