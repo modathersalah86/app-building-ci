@@ -1,0 +1,65 @@
+name: App Building worker
+
+# Executed when a user confirms "Build this app":
+#   - workflow_dispatch from the request-build edge function (project_id input)
+#   - repository_dispatch (build-requested) reserved for the Phase 4 queue
+#
+# Pipeline: read project row → opencode codegen → push private repo →
+# trigger its build.yml → poll → publish apk_url back to Supabase.
+
+on:
+  workflow_dispatch:
+    inputs:
+      project_id:
+        description: Supabase projects.id to build
+        required: true
+        type: string
+      model:
+        description: OpenCode model for codegen
+        required: false
+        type: string
+        default: opencode/deepseek-v4.1-flash-free
+  repository_dispatch:
+    types: [build-requested]
+
+permissions:
+  contents: read
+
+jobs:
+  pipeline:
+    name: Codegen + ship to GitHub
+    runs-on: ubuntu-latest
+    # 200-build bursts queue behind 20 concurrent runners; a 60-minute limit
+    # killed 46 builds while they were still queued. Allow for queue wait.
+    timeout-minutes: 180
+    steps:
+      - name: Checkout factory repo (templates + worker)
+        uses: actions/checkout@v5
+
+      # Flutter is needed for the worker-side smoke-test gate (free public
+      # minutes) so broken generated code never reaches a private repo build.
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.7
+          cache: true
+
+      - name: Pipeline
+        env:
+          SUPABASE_URL: https://loeaiuktjmhxeoxpyqjl.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          B2_ARTIFACT_KEY_ID: ${{ secrets.B2_ARTIFACT_KEY_ID }}
+          B2_ARTIFACT_APP_KEY: ${{ secrets.B2_ARTIFACT_APP_KEY }}
+          B2_BUCKET: ${{ secrets.B2_BUCKET }}
+          B2_S3_ENDPOINT: ${{ secrets.B2_S3_ENDPOINT }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          PROJECT_ID: ${{ inputs.project_id || github.event.client_payload.project_id }}
+          MODEL: ${{ inputs.model || github.event.client_payload.model || 'opencode/deepseek-v4.1-flash-free' }}
+        run: bash scripts/worker.sh
