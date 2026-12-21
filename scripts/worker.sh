@@ -4,8 +4,8 @@
 #   2. opencode generates the Flutter sources into a clean dir
 #   3. claim a GitHub account from the pool → wire into its app-building-outputs monorepo
 #   4. dispatch the generated repo's build.yml, poll until the APK lands
-#   5. copy the release assets into the private B2 bucket (GitHub stays the fallback)
-#   6. update the row (ready + apk_url + artifact metadata, or failed + where to look)
+#   5. keep the generated app's GitHub Release as the only permanent artifact
+#   6. update the row (ready + apk_url, or failed + where to look)
 #
 # Every fatal path goes through fail(), which best-effort writes
 # status=failed to Supabase before exiting non-zero.
@@ -836,46 +836,10 @@ if [[ "$ASSET_OK" -ne 1 ]]; then
   fail "APK build succeeded but the release asset is missing (unexpected)"
 fi
 
-# --- 5a. mirror the release into the private B2 bucket ------------------------
-# GitHub stays authoritative (and the fallback in the download flow). B2 is
-# best-effort: a storage hiccup must never turn a successful build into a
-# failed one. The worker owns these columns; clients only read them.
-ARTIFACT_KEY=""
-ARTIFACT_SHA=""
-ARTIFACT_SIZE=""
-ARTIFACT_STATUS=""
-if [[ -n "${B2_ARTIFACT_KEY_ID:-}" && -n "${B2_ARTIFACT_APP_KEY:-}" && \
-      -n "${B2_BUCKET:-}" && -n "${B2_S3_ENDPOINT:-}" ]]; then
-  ARTIFACT_STATUS="failed"
-  RUN_TAG="${FINAL_RUN_ID:-${RUN_NUMBER:-}}"
-  [[ "$RUN_TAG" =~ ^[0-9]+$ ]] || RUN_TAG="$(date -u +%s)"
-  ARTIFACT_TMP="$(mktemp -d)"
-  if gh release download "$RELEASE_TAG" --repo "$BUILD_REPO" \
-       --pattern 'app-release.apk' --pattern 'app-release.aab' \
-       --dir "$ARTIFACT_TMP" 2>/dev/null; then
-    APK_FILE="${ARTIFACT_TMP}/app-release.apk"
-    if [[ -f "$APK_FILE" ]]; then
-      CANDIDATE_KEY="$(artifact_key_for "$PROJECT_ID" "$RUN_TAG" app-release.apk)"
-      if upload_b2_artifact "$APK_FILE" "$CANDIDATE_KEY" && \
-         head_b2_artifact "$CANDIDATE_KEY"; then
-        ARTIFACT_KEY="$CANDIDATE_KEY"
-        ARTIFACT_STATUS="uploaded"
-        ARTIFACT_SHA="$(sha256sum "$APK_FILE" | awk '{print $1}')"
-        ARTIFACT_SIZE="$(wc -c < "$APK_FILE" | tr -d '[:space:]')"
-        AAB_FILE="${ARTIFACT_TMP}/app-release.aab"
-        if [[ -f "$AAB_FILE" ]]; then
-          AAB_KEY="$(artifact_key_for "$PROJECT_ID" "$RUN_TAG" app-release.aab)"
-          upload_b2_artifact "$AAB_FILE" "$AAB_KEY" || \
-            echo "::warning::AAB mirror skipped; APK is available from B2"
-        fi
-      fi
-    fi
-  fi
-  rm -rf "$ARTIFACT_TMP"
-  if [[ "$ARTIFACT_STATUS" != "uploaded" ]]; then
-    echo "::warning::B2 mirror failed; keeping the GitHub release as fallback"
-  fi
-fi
+# --- 5a. GitHub Release is the only artifact store ---------------------------
+# The generated app's build.yml uploads the APK and AAB to its own release;
+# this worker only verifies the asset exists and records its permanent URL.
+# No object-storage mirror, no expiring links, no storage quota to exhaust.
 
 BUILD_INFO=$(jq -nc \
   --arg rid "${FINAL_RUN_ID:-}" \
@@ -891,14 +855,7 @@ BUILD_INFO=$(jq -nc \
 stage_end building
 sb_patch "$(jq -nc \
   --arg u "$APK_URL" --argjson bi "$BUILD_INFO" --argjson st "$(markers_json)" \
-  --arg ak "$ARTIFACT_KEY" --arg ast "$ARTIFACT_STATUS" \
-  --arg ash "$ARTIFACT_SHA" --arg sz "${ARTIFACT_SIZE:-}" \
-  '{status:"ready", apk_url:$u, error:null, stage_times:$st, build_info:$bi,
-    artifact_key:(if $ak == "" then null else $ak end),
-    artifact_status:(if $ast == "" then null else $ast end),
-    artifact_sha256:(if $ash == "" then null else $ash end),
-    artifact_size:(if $sz == "" then null else ($sz|tonumber) end),
-    artifact_uploaded_at:(if $ak == "" then null else (now|todate) end)}')"
+  '{status:"ready", apk_url:$u, error:null, stage_times:$st, build_info:$bi}')"
 
 # Phase 8 bridge — tell the chat that started this build that its app is
 # ready. Fixed id + ignore-duplicates makes retries safe; best-effort so a
