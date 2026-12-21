@@ -55,10 +55,6 @@ jobs:
         env:
           SUPABASE_URL: https://loeaiuktjmhxeoxpyqjl.supabase.co
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          B2_ARTIFACT_KEY_ID: ${{ secrets.B2_ARTIFACT_KEY_ID }}
-          B2_ARTIFACT_APP_KEY: ${{ secrets.B2_ARTIFACT_APP_KEY }}
-          B2_BUCKET: ${{ secrets.B2_BUCKET }}
-          B2_S3_ENDPOINT: ${{ secrets.B2_S3_ENDPOINT }}
           REPO_OWNER: ${{ github.repository_owner }}
           PROJECT_ID: ${{ inputs.project_id || github.event.client_payload.project_id }}
           MODEL: ${{ inputs.model || github.event.client_payload.model || 'opencode/deepseek-v4.1-flash-free' }}
