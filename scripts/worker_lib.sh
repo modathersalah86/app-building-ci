@@ -43,45 +43,6 @@ opencode_model_for() { # opencode_model_for <account-model> <fallback-model>
   esac
 }
 
-# --- B2 artifact upload ------------------------------------------------------
-# Generated code is untrusted, so these credentials are only ever read by the
-# worker process (worker.sh strips them from smoke-test environments).
-# The existing GitHub secret stores the endpoint without a scheme; the S3 CLI
-# requires one. Normalize at the point of use, never rewrite the secret.
-b2_endpoint() {
-  local endpoint="${B2_S3_ENDPOINT:-}"
-  if [[ ! "$endpoint" =~ ^https?:// ]]; then
-    endpoint="https://${endpoint}"
-  fi
-  printf '%s' "${endpoint%/}"
-}
-
-artifact_key_for() { # artifact_key_for <project_id> <run_tag> [filename]
-  printf 'apps/%s/%s/%s' "$1" "$2" "${3:-app-release.apk}"
-}
-
-upload_b2_artifact() { # upload_b2_artifact <local-file> <object-key>
-  local file="$1" key="$2"
-  command -v aws >/dev/null 2>&1 || return 1
-  [[ -n "${B2_ARTIFACT_KEY_ID:-}" && -n "${B2_ARTIFACT_APP_KEY:-}" && \
-     -n "${B2_BUCKET:-}" && -n "${B2_S3_ENDPOINT:-}" ]] || return 1
-  AWS_ACCESS_KEY_ID="$B2_ARTIFACT_KEY_ID" \
-    AWS_SECRET_ACCESS_KEY="$B2_ARTIFACT_APP_KEY" \
-    aws s3 cp "$file" "s3://${B2_BUCKET}/${key}" \
-      --endpoint-url "$(b2_endpoint)" \
-      --content-type 'application/vnd.android.package-archive' \
-      --content-disposition "attachment; filename=\"$(basename "$file")\"" \
-      --only-show-errors
-}
-
-head_b2_artifact() { # head_b2_artifact <object-key>
-  local key="$1"
-  AWS_ACCESS_KEY_ID="$B2_ARTIFACT_KEY_ID" \
-    AWS_SECRET_ACCESS_KEY="$B2_ARTIFACT_APP_KEY" \
-    aws s3api head-object --bucket "$B2_BUCKET" --key "$key" \
-      --endpoint-url "$(b2_endpoint)" >/dev/null 2>&1
-}
-
 prune_old_apps() { # prune_old_apps <monorepo-dir> <days>
   # Age is git's: the last commit touching apps/<id> is its last build.
   # Orphan-proof (dirs whose DB rows were cleaned still age out) and retry-
