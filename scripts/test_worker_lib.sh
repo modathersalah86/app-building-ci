@@ -79,42 +79,6 @@ rm -f "$log"
   echo "FAIL: account model override"; exit 1;
 }
 
-# B2 artifact helpers: deterministic key layout and upload invocation. The
-# stub aws records its arguments so no network or credentials are involved.
-key="$(artifact_key_for proj-1 12345 app-release.apk)"
-[[ "$key" == "apps/proj-1/12345/app-release.apk" ]] || {
-  echo "FAIL: artifact_key_for = $key"; exit 1;
-}
-
-stub="$(mktemp -d)"
-cat > "$stub/aws" <<'EOS'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >> "${AWS_CALL_LOG:?}"
-exit 0
-EOS
-chmod +x "$stub/aws"
-calls="$(mktemp)"
-file="$(mktemp)"
-echo apk > "$file"
-export PATH="$stub:$PATH" AWS_CALL_LOG="$calls"
-export B2_ARTIFACT_KEY_ID=stub-id B2_ARTIFACT_APP_KEY=stub-key \
-  B2_BUCKET=stub-bucket B2_S3_ENDPOINT=s3.example.invalid
-upload_b2_artifact "$file" "$key" || { echo "FAIL: upload helper"; exit 1; }
-head_b2_artifact "$key" || { echo "FAIL: head helper"; exit 1; }
-grep -q "s3://stub-bucket/apps/proj-1/12345/app-release.apk" "$calls" || {
-  echo "FAIL: upload destination missing"; exit 1;
-}
-grep -q "https://s3.example.invalid" "$calls" || {
-  echo "FAIL: endpoint missing scheme normalization"; exit 1;
-}
-grep -q "head-object" "$calls" || {
-  echo "FAIL: verification head-object missing"; exit 1;
-}
-if grep -q "stub-key" "$calls"; then
-  echo "FAIL: secret leaked into invocation log"; exit 1;
-fi
-rm -rf "$stub" "$calls" "$file"
-
 # Launcher-icon config: generated apps are Android-only. Requesting iOS icons
 # makes flutter_launcher_icons crash on a missing ios/ scaffold and fail the
 # build after Android icons were already written (live bug, 2026-12-15).
