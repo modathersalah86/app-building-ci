@@ -46,6 +46,11 @@ Hard requirements:
 6. Code must compile as a release build on Flutter stable 3.47 — analyzer errors are
    not allowed (warnings are tolerable).
 7. README.md: 4-8 lines describing what the app does and how to run it.
+8. Time discipline: once pubspec.yaml, lib/main.dart, the smoke test and the
+   launcher icon are in place and compile, finish promptly with your summary.
+   Do NOT create temporary review files (only test/widget_test.dart is allowed)
+   and do NOT enter long iterative review/test-fixing loops. A compact working
+   MVP that ships is better than a large unfinished one.
 
 ## Launcher icon (required)
 
