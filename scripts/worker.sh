@@ -421,6 +421,21 @@ claim_opencode_key() {
 }
 claim_opencode_key
 
+# Paid Go plan key, used only as a fallback when the bound pool key hits its
+# free usage limit or produces no project. Loaded best-effort and never
+# exported into the untrusted generated-code test environment.
+OC_FALLBACK_KEY=""
+load_fallback_opencode_key() {
+  local resp
+  resp="$(curl -sS -m 15 -X POST \
+    "${SUPABASE_URL}/rest/v1/rpc/opencode_fallback_key" \
+    -H "apikey: ${SUPABASE_SERVICE_ROLE_KEY}" \
+    -H "Authorization: Bearer ${SUPABASE_SERVICE_ROLE_KEY}" \
+    -H "content-type: application/json" -d '{}')" || resp=""
+  OC_FALLBACK_KEY="$(jq -r '(.[0].key // .key) // empty' <<<"$resp" 2>/dev/null || echo "")"
+}
+load_fallback_opencode_key
+
 # Persist the fallback so the NEXT build never repeats this failure. Best
 # effort: a notification failure must never turn a successful codegen red.
 persist_free_model_switch() {
@@ -441,18 +456,19 @@ persist_free_model_switch() {
   echo "::warning::codegen model ${reason}; switched factory default to the free model"
 }
 
-# oc_run <prompt-file> <truncate|append> — uses the session's bound key. On a
+# oc_run <prompt-file> <truncate|append> [key] — defaults to the session's
+# bound key; a caller may pass the Go fallback key explicitly. On a
 # quota/unavailable-model failure it retries the SAME prompt once on the free
 # model before giving up, and persists the switch for all future builds.
 oc_run() {
-  local prompt="$1" mode="$2" status reason=""
+  local prompt="$1" mode="$2" key="${3:-$OC_KEY}" status reason=""
   local log="/tmp/opencode-agent.log"
   set +e
   if [[ "$mode" == append ]]; then
-    OPENCODE_API_KEY="$OC_KEY" \
+    OPENCODE_API_KEY="$key" \
       timeout 2700 opencode run --model "$OC_MODEL" "$(cat "$prompt")" >> "$log" 2>&1
   else
-    OPENCODE_API_KEY="$OC_KEY" \
+    OPENCODE_API_KEY="$key" \
       timeout 2700 opencode run --model "$OC_MODEL" "$(cat "$prompt")" > "$log" 2>&1
   fi
   status=$?
@@ -470,10 +486,10 @@ oc_run() {
     persist_free_model_switch "$reason"
     set +e
     if [[ "$mode" == append ]]; then
-      OPENCODE_API_KEY="$OC_KEY" \
+      OPENCODE_API_KEY="$key" \
         timeout 2700 opencode run --model "$OC_MODEL" "$(cat "$prompt")" >> "$log" 2>&1
     else
-      OPENCODE_API_KEY="$OC_KEY" \
+      OPENCODE_API_KEY="$key" \
         timeout 2700 opencode run --model "$OC_MODEL" "$(cat "$prompt")" > "$log" 2>&1
     fi
     status=$?
@@ -491,18 +507,30 @@ oc_run() {
   return "$status"
 }
 
-if ! oc_run request.md truncate; then
-  tail -n 60 /tmp/opencode-agent.log
-  fail "codegen step failed (see log above)"
+if ! oc_run request.md truncate "$OC_KEY"; then
+  if [[ -n "$OC_FALLBACK_KEY" && "$OC_FALLBACK_KEY" != "$OC_KEY" ]] && \
+     is_opencode_balance_error /tmp/opencode-agent.log; then
+    echo "::warning::pool key hit quota — retrying this build with the Go fallback key"
+    if ! oc_run request.md truncate "$OC_FALLBACK_KEY"; then
+      tail -n 60 /tmp/opencode-agent.log
+      fail "codegen step failed (see log above)"
+    fi
+  else
+    tail -n 60 /tmp/opencode-agent.log
+    fail "codegen step failed (see log above)"
+  fi
 fi
 
 if [[ ! -f pubspec.yaml ]] || [[ ! -f lib/main.dart ]]; then
   # The agent occasionally produces nothing usable. One fresh roll before
-  # giving up — a hung/incomplete first attempt is a roll of the dice, not a
-  # verdict on the prompt.
+  # giving up — prefer the Go fallback key when the pool key wrote no files.
   echo "codegen produced an incomplete project — one fresh retry"
   find . -mindepth 1 -maxdepth 1 ! -name request.md -exec rm -rf {} +
-  if ! oc_run request.md truncate; then
+  RETRY_KEY="$OC_KEY"
+  if [[ -n "$OC_FALLBACK_KEY" && "$OC_FALLBACK_KEY" != "$OC_KEY" ]]; then
+    RETRY_KEY="$OC_FALLBACK_KEY"
+  fi
+  if ! oc_run request.md truncate "$RETRY_KEY"; then
     tail -n 60 /tmp/opencode-agent.log
     fail "codegen retry failed (see log above)"
   fi
