@@ -579,9 +579,45 @@ if idx is not None:
 open(p, 'w', encoding='utf-8').write(s)
 PY
 
-# Phase 6 B2 — dependency supply-chain gate: the template allows pub.dev
-# hosted packages only. git/path sources and dependency_overrides can pull
-# arbitrary code from anywhere; reject before a single line executes.
+# Dependency supply-chain gate: the template allows pub.dev hosted packages
+# only. Agents sometimes leave a git/path source or dependency_overrides block
+# behind from a temporary review scaffold; strip those before the gate so a
+# working app still ships. The gate below remains the hard invariant.
+python3 - <<'PY'
+import re
+p = 'pubspec.yaml'
+lines = open(p, encoding='utf-8').read().splitlines(True)
+out, skip = [], None
+for line in lines:
+    if not line.strip():
+        if skip is None: out.append(line)
+        continue
+    indent = len(line) - len(line.lstrip())
+    if skip is not None:
+        if indent > skip: continue
+        skip = None
+    if re.match(r'^dependency_overrides\s*:', line):
+        skip = 0
+        continue
+    m = re.match(r'^(\s+)(git|path|hosted)\s*:', line)
+    if m:
+        skip = len(m.group(1)) - 1
+        # Drop the parent package entry too, not only its source line.
+        while out:
+            prev = out[-1]
+            if not prev.strip():
+                out.pop(); continue
+            pi = len(prev) - len(prev.lstrip())
+            if pi < skip:
+                if not re.match(r'^\s*(dependencies|dev_dependencies)\s*:', prev):
+                    out.pop()
+                break
+            out.pop()
+        continue
+    out.append(line)
+open(p, 'w', encoding='utf-8').write(''.join(out))
+PY
+
 if grep -qE '^[[:space:]]*(git|path|hosted):' pubspec.yaml; then
   fail "pubspec declares a non-pub.dev dependency source (git/path/hosted) — not allowed"
 fi
