@@ -529,6 +529,7 @@ if [[ ! -f pubspec.yaml ]] || [[ ! -f lib/main.dart ]]; then
   RETRY_KEY="$OC_KEY"
   if [[ -n "$OC_FALLBACK_KEY" && "$OC_FALLBACK_KEY" != "$OC_KEY" ]]; then
     RETRY_KEY="$OC_FALLBACK_KEY"
+    echo "::warning::pool key produced no project — retrying this build with the Go fallback key"
   fi
   if ! oc_run request.md truncate "$RETRY_KEY"; then
     tail -n 60 /tmp/opencode-agent.log
